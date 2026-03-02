@@ -5,6 +5,7 @@ from typing import Optional
 from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form, BackgroundTasks
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.responses import FileResponse
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 # Imports from new structure
@@ -18,6 +19,14 @@ app = FastAPI(
     title="Document Converter API",
     description="Convert PDF, DOCX, and Images with Cloud Integration",
     version="1.0.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Allows all origins
+    allow_credentials=True,
+    allow_methods=["*"],  # Allows all methods
+    allow_headers=["*"],  # Allows all headers
 )
 
 # --- Configuration & Security ---
@@ -46,14 +55,14 @@ def remove_file(path: str):
     except Exception as e:
         print(f"Error cleaning up {path}: {e}")
 
-def get_storage_client(storage_type: str):
+def get_storage_client(storage_type: str, token: Optional[str] = None):
     if storage_type == "gdrive":
-        return GoogleDriveStorage()
+        return GoogleDriveStorage(token=token)
     elif storage_type == "onedrive":
         CLIENT_ID = os.getenv("ONEDRIVE_CLIENT_ID", "YOUR_CLIENT_ID")
         CLIENT_SECRET = os.getenv("ONEDRIVE_CLIENT_SECRET", "YOUR_CLIENT_SECRET")
         TENANT_ID = os.getenv("ONEDRIVE_TENANT_ID", "YOUR_TENANT_ID")
-        return OneDriveStorage(CLIENT_ID, CLIENT_SECRET, TENANT_ID)
+        return OneDriveStorage(CLIENT_ID, CLIENT_SECRET, TENANT_ID, token=token)
     return None
 
 # --- Endpoints ---
@@ -87,6 +96,7 @@ async def convert_document(
     output_format: str = Form(...),
     file: Optional[UploadFile] = File(None),
     file_id: Optional[str] = Form(None, description="Required if source is gdrive or onedrive"),
+    cloud_access_token: Optional[str] = Form(None, description="Access token for cloud storage provider"),
     user: dict = Depends(get_current_user)
 ):
     """
@@ -115,7 +125,10 @@ async def convert_document(
             if not file_id:
                 raise HTTPException(status_code=400, detail="File ID required for cloud source")
             
-            storage_client = get_storage_client(source_type.value)
+            if not cloud_access_token:
+                raise HTTPException(status_code=400, detail="Cloud access token required for remote storage")
+
+            storage_client = get_storage_client(source_type.value, token=cloud_access_token)
             if not storage_client:
                 raise HTTPException(status_code=500, detail="Storage client configuration error")
             
